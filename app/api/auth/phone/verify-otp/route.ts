@@ -44,13 +44,36 @@ export function verifySignedOtpToken(
 }
 
 function generatePhoneAuthCredentials(phone: string) {
-  const secret = process.env.WHATSAPP_API_TOKEN || "tenopilot_phone_auth_salt_secret";
+  // Primary credential secret is decoupled from WHATSAPP_API_TOKEN so rotating Meta tokens never locks out phone users
+  const primarySecret = process.env.PHONE_AUTH_SECRET || "tenopilot_phone_auth_salt_secret";
   const authEmail = `phone_${phone}@phone.tenopilot.auth`;
   const authSecret = crypto
-    .createHmac("sha256", secret)
+    .createHmac("sha256", primarySecret)
     .update(`tp_auth_phone_${phone}`)
     .digest("hex");
-  return { authEmail, authSecret };
+
+  // Build fallback credential candidates for accounts created under rotated WHATSAPP_API_TOKEN or legacy salts
+  const candidateSecrets = new Set<string>();
+  if (process.env.LEGACY_PHONE_AUTH_SECRETS) {
+    process.env.LEGACY_PHONE_AUTH_SECRETS.split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .forEach((s) => candidateSecrets.add(s));
+  }
+  if (process.env.WHATSAPP_API_TOKEN) {
+    candidateSecrets.add(process.env.WHATSAPP_API_TOKEN);
+  }
+  candidateSecrets.add("tenopilot_phone_auth_salt_secret");
+  candidateSecrets.delete(primarySecret);
+
+  const fallbackAuthSecrets = Array.from(candidateSecrets).map((sec) =>
+    crypto
+      .createHmac("sha256", sec)
+      .update(`tp_auth_phone_${phone}`)
+      .digest("hex")
+  );
+
+  return { authEmail, authSecret, fallbackAuthSecrets };
 }
 
 export async function POST(req: NextRequest) {
@@ -93,8 +116,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. Generate deterministic Firebase Auth credentials
-    const { authEmail, authSecret } = generatePhoneAuthCredentials(cleanPhone);
+    // 2. Generate deterministic Firebase Auth credentials (with legacy fallback secrets for seamless migration)
+    const { authEmail, authSecret, fallbackAuthSecrets } = generatePhoneAuthCredentials(cleanPhone);
 
     // 3. Check existing user doc safely in Firestore
     let existingProfile: any = null;
@@ -240,6 +263,7 @@ export async function POST(req: NextRequest) {
       phone: cleanPhone,
       authEmail,
       authSecret,
+      fallbackAuthSecrets,
       userExists: Boolean(existingProfile),
       isFullyOnboarded,
       destination: isFullyOnboarded ? "PIN_PROMPT" : "/welcome",
