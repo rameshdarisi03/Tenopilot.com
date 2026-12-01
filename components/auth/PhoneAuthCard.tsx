@@ -253,8 +253,7 @@ export function PhoneAuthCard({
         verifyData.authEmail,
         verifyData.authSecret,
         verifyData.existingProfile?.displayName,
-        verifyData.existingProfile?.email,
-        verifyData.fallbackAuthSecrets || []
+        verifyData.existingProfile?.email
       );
 
       // Save local session (Trusted Device Persistence)

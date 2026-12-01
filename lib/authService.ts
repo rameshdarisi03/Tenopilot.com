@@ -14,7 +14,6 @@ import {
   User,
   EmailAuthProvider,
   reauthenticateWithCredential,
-  updatePassword,
   setPersistence,
   browserLocalPersistence,
   inMemoryPersistence,
@@ -1653,10 +1652,9 @@ export async function loginOrRegisterWithPhone(
   authEmail: string,
   authSecret: string,
   displayName?: string,
-  verifiedEmail?: string,
-  fallbackAuthSecrets: string[] = []
+  verifiedEmail?: string
 ): Promise<PhoneAuthResult> {
-  let user: User | null = null;
+  let user: User;
   let isNew = false;
 
   try {
@@ -1668,32 +1666,9 @@ export async function loginOrRegisterWithPhone(
       err.code === "auth/invalid-credential" ||
       err.code === "auth/wrong-password"
     ) {
-      try {
-        const createRes = await createUserWithEmailAndPassword(auth, authEmail, authSecret);
-        user = createRes.user;
-        isNew = true;
-      } catch (createErr: any) {
-        if (createErr?.code === "auth/email-already-in-use" && fallbackAuthSecrets.length > 0) {
-          for (const legacySecret of fallbackAuthSecrets) {
-            try {
-              const legacyCred = await signInWithEmailAndPassword(auth, authEmail, legacySecret);
-              user = legacyCred.user;
-              // Permanently migrate Firebase Auth password to the stable primary secret
-              await updatePassword(user, authSecret).catch((pwErr) =>
-                console.warn("Notice migrating phone auth password:", pwErr)
-              );
-              break;
-            } catch {
-              // Try next fallback secret
-            }
-          }
-          if (!user) {
-            throw createErr;
-          }
-        } else {
-          throw createErr;
-        }
-      }
+      const createRes = await createUserWithEmailAndPassword(auth, authEmail, authSecret);
+      user = createRes.user;
+      isNew = true;
     } else {
       throw err;
     }
